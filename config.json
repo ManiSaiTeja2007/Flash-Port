@@ -1,0 +1,12 @@
+{
+    "control_port": 8081,
+    "http_port": 8080,
+    "file_dir": "./files",
+    "udp_ports": 8,
+    "base_udp_port": 9000,
+    "chunk_size": 1400,
+    "max_retries": 10,
+    "window_size": 64,
+    "enable_logging": true,
+    "log_file": "logs/flashport.log"
+}

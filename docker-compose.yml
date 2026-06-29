@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  flashport-node1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: flashport:latest
+    container_name: flashport-node1
+    hostname: flashport-node1
+    ports:
+      - "8080:8080" # Web UI Node 1
+      - "9000-9008:9000-9008/udp" # UDP transfer stream + Discovery Node 1
+    volumes:
+      - node1_files:/app/files
+
+  flashport-node2:
+    image: flashport:latest
+    depends_on:
+      - flashport-node1
+    container_name: flashport-node2
+    hostname: flashport-node2
+    ports:
+      - "8082:8080" # Web UI Node 2 (mapped to 8082 on host)
+      - "9100-9108:9000-9008/udp" # UDP transfer stream + Discovery Node 2
+    volumes:
+      - node2_files:/app/files
+
+volumes:
+  node1_files:
+  node2_files:
