@@ -136,22 +136,79 @@ func TestUDPEngineEndToEnd(t *testing.T) {
 	}
 }
 
-func BenchmarkUDPEngineSend(b *testing.B) {
-	cfg := &Config{
-		ControlPort:   8090,
-		HTTPPort:      8091,
-		FileDir:       "./test_files",
-		UDPPorts:      4,
-		BaseUDPPort:   19200,
-		ChunkSize:     1400,
-		MaxRetries:    3,
-		WindowSize:    32,
-		EnableLogging: false,
-		AckTimeoutMS:  10,
+func BenchmarkUDPEngineThroughput(b *testing.B) {
+	tempDir := b.TempDir()
+	srcDir := filepath.Join(tempDir, "src")
+	destDir := filepath.Join(tempDir, "dest")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		b.Fatalf("failed to create src dir: %v", err)
+	}
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		b.Fatalf("failed to create dest dir: %v", err)
 	}
 
+	const payloadSize = 1024 * 1024 // 1 MiB
+	data := make([]byte, payloadSize)
+	for i := range data {
+		data[i] = byte(i % 256)
+	}
+	srcFile := filepath.Join(srcDir, "bench.dat")
+	if err := os.WriteFile(srcFile, data, 0644); err != nil {
+		b.Fatalf("failed to write bench file: %v", err)
+	}
+
+	recvCfg := &Config{
+		ControlPort:   18082,
+		HTTPPort:      18083,
+		FileDir:       destDir,
+		UDPPorts:      4,
+		BaseUDPPort:   19300,
+		ChunkSize:     1400,
+		MaxRetries:    5,
+		WindowSize:    64,
+		EnableLogging: false,
+		AckTimeoutMS:  50,
+	}
+	sendCfg := &Config{
+		ControlPort:   18084,
+		HTTPPort:      18085,
+		FileDir:       srcDir,
+		UDPPorts:      4,
+		BaseUDPPort:   19300,
+		ChunkSize:     1400,
+		MaxRetries:    5,
+		WindowSize:    64,
+		EnableLogging: false,
+		AckTimeoutMS:  50,
+	}
+
+	recvServer := NewFlashPortServer(recvCfg)
+	if err := recvServer.UDPEngine.Start(); err != nil {
+		b.Fatalf("failed to start receiver UDP engine: %v", err)
+	}
+	defer func() {
+		for _, conn := range recvServer.UDPEngine.Connections {
+			if conn != nil {
+				conn.Close()
+			}
+		}
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/transfer/receive-init", recvServer.handleReceiveInit)
+	httpServer := &http.Server{Addr: "127.0.0.1:18083", Handler: mux}
+	go httpServer.ListenAndServe()
+	defer httpServer.Close()
+	time.Sleep(50 * time.Millisecond)
+
+	sendEngine := NewUDPEngine(sendCfg)
+	b.SetBytes(payloadSize)
 	b.ResetTimer()
+
 	for i := 0; i < b.N; i++ {
-		_ = NewUDPEngine(cfg)
+		sessionID := generateSessionID("bench.dat")
+		if err := sendEngine.SendFile(sessionID, srcFile, "127.0.0.1:18083"); err != nil {
+			b.Fatalf("transfer failed on iter %d: %v", i, err)
+		}
 	}
 }

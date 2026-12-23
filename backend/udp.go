@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
@@ -150,19 +148,13 @@ func (e *UDPEngine) processPacket(conn *net.UDPConn, addr *net.UDPAddr, data []b
 		return
 	}
 
-	// Decrypt payload
-	block, err := aes.NewCipher(session.AESKey)
-	if err != nil {
-		e.sendAck(conn, addr, packet.FileID, packet.ChunkID, packet.Timestamp, false)
-		return
-	}
-	aesGCM, err := cipher.NewGCM(block)
-	if err != nil {
+	// Decrypt payload using cached session AEAD
+	if session.AEAD == nil {
 		e.sendAck(conn, addr, packet.FileID, packet.ChunkID, packet.Timestamp, false)
 		return
 	}
 
-	plaintext, err := aesGCM.Open(nil, packet.Nonce, ciphertext, nil)
+	plaintext, err := session.AEAD.Open(nil, packet.Nonce, ciphertext, nil)
 	if err != nil {
 		fmt.Printf("Decryption failed for session %s, chunk %d\n", packet.FileID, packet.ChunkID)
 		e.sendAck(conn, addr, packet.FileID, packet.ChunkID, packet.Timestamp, false)
@@ -375,6 +367,11 @@ func (e *UDPEngine) SendFile(sessionID string, filename string, targetIP string)
 		initialRate = float64(1500 * 1024 * 1024)
 	}
 
+	aead, err := newAESGCM(symKey[:])
+	if err != nil {
+		return fmt.Errorf("failed to initialize session cipher: %w", err)
+	}
+
 	// Create session
 	session := &TransferSession{
 		ID:            initResp.SessionID,
@@ -390,6 +387,7 @@ func (e *UDPEngine) SendFile(sessionID string, filename string, targetIP string)
 		File:          f,
 		AckChans:      make(map[uint32]chan struct{}),
 		AESKey:        symKey[:],
+		AEAD:          aead,
 		IsFolder:      isFolder,
 		IsLoopback:    isLoopback,
 		Pacer:         NewTokenBucket(initialRate, initialRate * 0.1),
@@ -562,16 +560,11 @@ func (e *UDPEngine) sendChunkWithRetry(session *TransferSession, chunkID uint32,
 		return
 	}
 
-	// Encrypt payload
-	block, err := aes.NewCipher(session.AESKey)
-	if err != nil {
+	// Encrypt payload using cached session AEAD
+	if session.AEAD == nil {
 		return
 	}
-	aesGCM, err := cipher.NewGCM(block)
-	if err != nil {
-		return
-	}
-	ciphertext := aesGCM.Seal(nil, nonce, data, nil)
+	ciphertext := session.AEAD.Seal(nil, nonce, data, nil)
 
 	// Build packet
 	packet := make([]byte, 52+len(ciphertext))

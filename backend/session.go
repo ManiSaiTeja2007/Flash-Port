@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
@@ -44,6 +46,7 @@ type TransferSession struct {
 
 	// Encryption
 	AESKey []byte
+	AEAD   cipher.AEAD
 
 	// Resumability
 	JournalFile   *os.File
@@ -72,4 +75,13 @@ func generateSessionID(filename string) string {
 	count := atomic.AddUint64(&sessionCounter, 1)
 	hash := md5.Sum([]byte(fmt.Sprintf("%d_%d_%s", time.Now().UnixNano(), count, filename)))
 	return hex.EncodeToString(hash[:])[:16]
+}
+
+// newAESGCM builds a reusable, concurrency-safe AES-GCM AEAD instance for a session.
+func newAESGCM(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }

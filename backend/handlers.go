@@ -420,6 +420,12 @@ func (s *FlashPortServer) handleReceiveInit(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	aead, err := newAESGCM(symKey[:])
+	if err != nil {
+		http.Error(w, "Failed to initialize cipher: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	// Save session
 	session := &TransferSession{
 		ID:             sessionID,
@@ -438,6 +444,7 @@ func (s *FlashPortServer) handleReceiveInit(w http.ResponseWriter, r *http.Reque
 		journalBitset:  journalBitset,
 		IsFolder:       req.IsFolder,
 		AESKey:         symKey[:],
+		AEAD:           aead,
 		TargetAddr:     &net.UDPAddr{IP: net.ParseIP(senderIP)},
 		IsLoopback:     senderIP == "127.0.0.1" || senderIP == "::1" || senderIP == "localhost",
 	}
